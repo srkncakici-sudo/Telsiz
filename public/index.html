@@ -165,6 +165,7 @@ const audioEls = {};    // id -> <audio>
 const pendingCandidates = {}; // id -> bekleyen ICE adayları
 const peerState = {};   // id -> bağlantı durumu (new/connecting/connected/failed...)
 let localStream = null;
+let listenOnly = false; // mikrofon yoksa/izin yoksa sadece dinleme modu
 let isTalking = false;
 let users = [];
 
@@ -188,8 +189,16 @@ document.getElementById('join-btn').onclick = async () => {
     // Başlangıçta mikrofon kapalı gönderilsin (sadece PTT basılınca açık)
     localStream.getAudioTracks().forEach(t => t.enabled = false);
   } catch (e) {
-    alert('Mikrofon izni gerekli: ' + e.message);
-    return;
+    const reason = (e && e.name === 'NotFoundError')
+      ? 'Bu cihazda mikrofon bulunamadı.'
+      : 'Mikrofon izni verilmedi ya da engellendi.';
+    const ok = confirm(
+      reason + '\n\nSadece dinlemek için katılmak ister misin?\n' +
+      '(Konuşmak için adres çubuğundaki kilit simgesinden mikrofona izin verip sayfayı yenile.)'
+    );
+    if (!ok) return;
+    listenOnly = true;
+    localStream = null;
   }
 
   connectWebSocket(serverUrl);
@@ -218,7 +227,11 @@ function connectWebSocket(url) {
       joinScreen.style.display = 'none';
       appScreen.style.display = 'block';
       channelNameEl.textContent = '#' + data.channel;
-      setStatus(true, 'Bağlandı');
+      setStatus(true, listenOnly ? 'Bağlandı (sadece dinleme)' : 'Bağlandı');
+      if (listenOnly) {
+        pttLabel.innerHTML = 'SADECE<br>DİNLİYORSUN';
+        pttBtn.style.opacity = '0.4';
+      }
       requestWakeLock();
     }
 
@@ -279,7 +292,12 @@ function createPeerConnection(peerId, iShouldInitiate) {
   const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
   peers[peerId] = pc;
 
-  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+  if (localStream) {
+    localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+  } else {
+    // Mikrofon yoksa sadece alıcı olarak bağlan (gelen sesi dinler)
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+  }
 
   pc.onicecandidate = (e) => {
     if (e.candidate) {
@@ -368,6 +386,7 @@ function renderUserList() {
 }
 
 function startTalking() {
+  if (listenOnly) return; // mikrofon yok, sadece dinleme modu
   if (isTalking || !localStream) return;
   isTalking = true;
   localStream.getAudioTracks().forEach(t => t.enabled = true);
