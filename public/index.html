@@ -117,6 +117,10 @@
       <span id="channel-name"></span>
     </div>
 
+    <button id="audio-banner" type="button" onclick="enableAllAudio()"
+      style="display:none; width:100%; margin-bottom:12px; padding:12px; border-radius:10px; border:none; background:#2ecc71; color:#06210f; font-size:15px; font-weight:600;">
+      🔊 Sesi açmak için dokun
+    </button>
     <ul id="user-list"></ul>
 
     <div class="wrap-center">
@@ -158,6 +162,8 @@ function appScreenVisible() {
 let ws, myId, myName, myChannel;
 const peers = {};       // id -> RTCPeerConnection
 const audioEls = {};    // id -> <audio>
+const pendingCandidates = {}; // id -> bekleyen ICE adayları
+const peerState = {};   // id -> bağlantı durumu (new/connecting/connected/failed...)
 let localStream = null;
 let isTalking = false;
 let users = [];
@@ -237,6 +243,7 @@ function connectWebSocket(url) {
     if (data.type === 'offer') {
       const pc = peers[data.from] || createPeerConnection(data.from, false);
       await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      await flushCandidates(data.from);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       ws.send(JSON.stringify({ type: 'answer', to: data.from, sdp: answer }));
@@ -244,13 +251,19 @@ function connectWebSocket(url) {
 
     if (data.type === 'answer') {
       const pc = peers[data.from];
-      if (pc) await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      if (pc) {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        await flushCandidates(data.from);
+      }
     }
 
-    if (data.type === 'ice-candidate') {
+    if (data.type === 'ice-candidate' && data.candidate) {
       const pc = peers[data.from];
-      if (pc && data.candidate) {
+      // Karşı taraftan gelen tanım henüz işlenmediyse adayı beklet, yoksa kaybolur
+      if (pc && pc.remoteDescription) {
         try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (e) {}
+      } else {
+        (pendingCandidates[data.from] = pendingCandidates[data.from] || []).push(data.candidate);
       }
     }
 
@@ -284,6 +297,14 @@ function createPeerConnection(peerId, iShouldInitiate) {
       audioEls[peerId] = audio;
     }
     audio.srcObject = e.streams[0];
+    // Tarayıcı sesi otomatik çalmayı engellerse "sesi aç" düğmesi göster
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => showAudioBanner(true));
+  };
+
+  pc.onconnectionstatechange = () => {
+    peerState[peerId] = pc.connectionState;
+    renderUserList();
   };
 
   if (iShouldInitiate) {
@@ -300,6 +321,27 @@ function createPeerConnection(peerId, iShouldInitiate) {
 function closePeer(id) {
   if (peers[id]) { peers[id].close(); delete peers[id]; }
   if (audioEls[id]) { audioEls[id].remove(); delete audioEls[id]; }
+  delete pendingCandidates[id];
+  delete peerState[id];
+}
+
+async function flushCandidates(id) {
+  const pc = peers[id];
+  const list = pendingCandidates[id] || [];
+  delete pendingCandidates[id];
+  for (const c of list) {
+    try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
+  }
+}
+
+function showAudioBanner(show) {
+  const el = document.getElementById('audio-banner');
+  if (el) el.style.display = show ? 'block' : 'none';
+}
+
+function enableAllAudio() {
+  Object.values(audioEls).forEach(a => { a.play().catch(() => {}); });
+  showAudioBanner(false);
 }
 
 function setStatus(connected, text) {
@@ -315,7 +357,12 @@ function renderUserList() {
 
   users.forEach(u => {
     const li = document.createElement('li');
-    li.innerHTML = `<span>${u.name}</span><span class="badge ${u.speaking ? 'speaking' : ''}">${u.speaking ? 'KONUŞUYOR' : 'dinliyor'}</span>`;
+    const st = peerState[u.id];
+    let label = 'bağlanıyor...';
+    if (st === 'connected') label = 'dinliyor';
+    else if (st === 'failed' || st === 'disconnected') label = 'ses bağlantısı yok';
+    if (u.speaking) label = 'KONUŞUYOR';
+    li.innerHTML = `<span>${u.name}</span><span class="badge ${u.speaking ? 'speaking' : ''}">${label}</span>`;
     userListEl.appendChild(li);
   });
 }
