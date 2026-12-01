@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Telsiz</title>
+<style>
+  :root {
+    --bg: #0f1720;
+    --card: #17212b;
+    --accent: #ff7a1a;
+    --accent-dark: #cc5f0f;
+    --green: #2ecc71;
+    --text: #eef2f6;
+    --muted: #8a97a3;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 40px;
+  }
+  h1 { font-size: 20px; margin: 8px 0 2px; letter-spacing: 0.5px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+
+  #join-screen, #app-screen { width: 100%; max-width: 420px; }
+  #app-screen { display: none; }
+
+  .field { margin-bottom: 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input {
+    width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid #2a3742;
+    background: var(--card); color: var(--text); font-size: 16px;
+  }
+  button.primary {
+    width: 100%; padding: 14px; border-radius: 10px; border: none;
+    background: var(--accent); color: white; font-size: 16px; font-weight: 600;
+    margin-top: 6px;
+  }
+  .chip-btn {
+    padding: 8px 14px; border-radius: 20px; border: 1px solid #2a3742;
+    background: var(--card); color: var(--text); font-size: 13px;
+  }
+  .chip-btn.selected { background: var(--accent); border-color: var(--accent); color: white; }
+  .wakelock-note { font-size: 12px; color: var(--muted); text-align: center; margin-top: 10px; }
+
+  .status-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--card); border-radius: 10px; padding: 10px 14px; margin-bottom: 16px;
+    font-size: 13px; color: var(--muted);
+  }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
+  .status-dot.on { background: var(--green); }
+
+  #user-list { list-style: none; padding: 0; margin: 0 0 20px; }
+  #user-list li {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--card); padding: 12px 14px; border-radius: 10px; margin-bottom: 8px; font-size: 14px;
+  }
+  .badge { font-size: 11px; padding: 3px 8px; border-radius: 20px; background: #2a3742; color: var(--muted); }
+  .badge.speaking { background: var(--green); color: #06210f; font-weight: 600; }
+
+  #ptt-btn {
+    width: 200px; height: 200px; border-radius: 50%; margin: 20px auto 10px;
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+    background: radial-gradient(circle at 35% 30%, #ff9a4d, var(--accent-dark));
+    border: 6px solid #3a2010; color: white; font-size: 18px; font-weight: 700;
+    user-select: none; touch-action: none; box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+  #ptt-btn.active {
+    background: radial-gradient(circle at 35% 30%, #4dff8a, #1e9e4a);
+    border-color: #103a20;
+    transform: scale(0.96);
+  }
+  #ptt-hint { text-align: center; color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .wrap-center { display: flex; flex-direction: column; align-items: center; }
+</style>
+</head>
+<body>
+
+  <h1>📻 TELSİZ</h1>
+  <div class="sub">Okul içi bas-konuş uygulaması</div>
+
+  <div id="join-screen">
+    <div class="field">
+      <label>Adın</label>
+      <input id="name-input" placeholder="Örn: Ahmet" maxlength="30">
+    </div>
+    <div class="field">
+      <label>Kanal</label>
+      <input id="channel-input" value="idare" readonly style="color:var(--muted);">
+    </div>
+    <div class="field">
+      <label>Sunucu adresi (wss://...)</label>
+      <input id="server-input" placeholder="wss://senin-sunucun.onrender.com">
+      <script>
+        // Sayfa sunucudan açıldıysa adresi otomatik doldur
+        if (location.protocol === 'https:' || location.protocol === 'http:') {
+          document.getElementById('server-input').value =
+            (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+        }
+      </script>
+    </div>
+    <button class="primary" id="join-btn">Kanala Katıl</button>
+    <div class="wakelock-note">Telsiz açıkken ekranın kilitlenmesini önlemeye çalışırız — telefonu cebine atarsan bağlantı kopabilir.</div>
+  </div>
+
+  <div id="app-screen">
+    <div class="status-bar">
+      <span><span class="status-dot" id="status-dot"></span><span id="status-text">Bağlanıyor...</span></span>
+      <span id="channel-name"></span>
+    </div>
+
+    <ul id="user-list"></ul>
+
+    <div class="wrap-center">
+      <div id="ptt-btn">
+        <div>🎙️</div>
+        <div id="ptt-label">BASILI TUT<br>KONUŞ</div>
+      </div>
+      <div id="ptt-hint">Parmağını çekince mikrofonun kapanır</div>
+    </div>
+  </div>
+
+<script>
+const STUN_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' }
+];
+// Not: Bazı okul/mobil ağlarında sadece STUN yeterli olmayabilir.
+// Bağlantı kurulamayan cihazlar olursa README'deki TURN sunucusu adımına bak.
+
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) {
+    // Wake Lock desteklenmiyor veya izin verilmedi - sessizce devam et
+  }
+}
+// Sekme tekrar görünür olduğunda (ör. bildirimden dönünce) kilidi tekrar iste
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && appScreenVisible()) requestWakeLock();
+});
+function appScreenVisible() {
+  return document.getElementById('app-screen').style.display === 'block';
+}
+
+let ws, myId, myName, myChannel;
+const peers = {};       // id -> RTCPeerConnection
+const audioEls = {};    // id -> <audio>
+let localStream = null;
+let isTalking = false;
+let users = [];
+
+const joinScreen = document.getElementById('join-screen');
+const appScreen = document.getElementById('app-screen');
+const statusDot = document.getElementById('status-dot');
+const statusText = document.getElementById('status-text');
+const channelNameEl = document.getElementById('channel-name');
+const userListEl = document.getElementById('user-list');
+const pttBtn = document.getElementById('ptt-btn');
+const pttLabel = document.getElementById('ptt-label');
+
+document.getElementById('join-btn').onclick = async () => {
+  myName = document.getElementById('name-input').value.trim() || 'Kullanıcı';
+  myChannel = 'idare';
+  const serverUrl = document.getElementById('server-input').value.trim();
+  if (!serverUrl) { alert('Sunucu adresini gir (wss://...)'); return; }
+
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Başlangıçta mikrofon kapalı gönderilsin (sadece PTT basılınca açık)
+    localStream.getAudioTracks().forEach(t => t.enabled = false);
+  } catch (e) {
+    alert('Mikrofon izni gerekli: ' + e.message);
+    return;
+  }
+
+  connectWebSocket(serverUrl);
+};
+
+function connectWebSocket(url) {
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: 'join', name: myName, channel: myChannel }));
+  };
+
+  ws.onclose = () => {
+    setStatus(false, 'Bağlantı koptu');
+  };
+
+  ws.onerror = () => {
+    setStatus(false, 'Bağlantı hatası');
+  };
+
+  ws.onmessage = async (event) => {
+    const data = JSON.parse(event.data);
+
+    if (data.type === 'joined') {
+      myId = data.id;
+      joinScreen.style.display = 'none';
+      appScreen.style.display = 'block';
+      channelNameEl.textContent = '#' + data.channel;
+      setStatus(true, 'Bağlandı');
+      requestWakeLock();
+    }
+
+    if (data.type === 'user-list') {
+      const newUsers = data.users.filter(u => u.id !== myId);
+      // Yeni gelen kullanıcılarla bağlantı kur (küçük id büyük id'yi arar - çakışmayı önler)
+      for (const u of newUsers) {
+        if (!peers[u.id]) {
+          const iShouldInitiate = myId < u.id;
+          createPeerConnection(u.id, iShouldInitiate);
+        }
+      }
+      // Ayrılanların bağlantısını temizle
+      const activeIds = new Set(newUsers.map(u => u.id));
+      for (const id of Object.keys(peers)) {
+        if (!activeIds.has(id)) closePeer(id);
+      }
+      users = newUsers;
+      renderUserList();
+    }
+
+    if (data.type === 'offer') {
+      const pc = peers[data.from] || createPeerConnection(data.from, false);
+      await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws.send(JSON.stringify({ type: 'answer', to: data.from, sdp: answer }));
+    }
+
+    if (data.type === 'answer') {
+      const pc = peers[data.from];
+      if (pc) await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+    }
+
+    if (data.type === 'ice-candidate') {
+      const pc = peers[data.from];
+      if (pc && data.candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (e) {}
+      }
+    }
+
+    if (data.type === 'ptt-state') {
+      const u = users.find(u => u.id === data.from);
+      if (u) u.speaking = data.speaking;
+      renderUserList();
+    }
+  };
+}
+
+function createPeerConnection(peerId, iShouldInitiate) {
+  const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
+  peers[peerId] = pc;
+
+  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      ws.send(JSON.stringify({ type: 'ice-candidate', to: peerId, candidate: e.candidate }));
+    }
+  };
+
+  pc.ontrack = (e) => {
+    let audio = audioEls[peerId];
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.autoplay = true;
+      audio.playsInline = true;
+      document.body.appendChild(audio);
+      audioEls[peerId] = audio;
+    }
+    audio.srcObject = e.streams[0];
+  };
+
+  if (iShouldInitiate) {
+    pc.onnegotiationneeded = async () => {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws.send(JSON.stringify({ type: 'offer', to: peerId, sdp: offer }));
+    };
+  }
+
+  return pc;
+}
+
+function closePeer(id) {
+  if (peers[id]) { peers[id].close(); delete peers[id]; }
+  if (audioEls[id]) { audioEls[id].remove(); delete audioEls[id]; }
+}
+
+function setStatus(connected, text) {
+  statusDot.classList.toggle('on', connected);
+  statusText.textContent = text;
+}
+
+function renderUserList() {
+  userListEl.innerHTML = '';
+  const me = document.createElement('li');
+  me.innerHTML = `<span>${myName} (sen)</span><span class="badge ${isTalking ? 'speaking' : ''}">${isTalking ? 'KONUŞUYOR' : 'sen'}</span>`;
+  userListEl.appendChild(me);
+
+  users.forEach(u => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span>${u.name}</span><span class="badge ${u.speaking ? 'speaking' : ''}">${u.speaking ? 'KONUŞUYOR' : 'dinliyor'}</span>`;
+    userListEl.appendChild(li);
+  });
+}
+
+function startTalking() {
+  if (isTalking || !localStream) return;
+  isTalking = true;
+  localStream.getAudioTracks().forEach(t => t.enabled = true);
+  pttBtn.classList.add('active');
+  pttLabel.textContent = 'KONUŞUYORSUN';
+  ws.send(JSON.stringify({ type: 'ptt-state', speaking: true }));
+  renderUserList();
+}
+
+function stopTalking() {
+  if (!isTalking) return;
+  isTalking = false;
+  localStream.getAudioTracks().forEach(t => t.enabled = false);
+  pttBtn.classList.remove('active');
+  pttLabel.innerHTML = 'BASILI TUT<br>KONUŞ';
+  ws.send(JSON.stringify({ type: 'ptt-state', speaking: false }));
+  renderUserList();
+}
+
+pttBtn.addEventListener('touchstart', (e) => { e.preventDefault(); startTalking(); });
+pttBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalking(); });
+pttBtn.addEventListener('mousedown', startTalking);
+pttBtn.addEventListener('mouseup', stopTalking);
+pttBtn.addEventListener('mouseleave', () => { if (isTalking) stopTalking(); });
+</script>
+</body>
+</html>
